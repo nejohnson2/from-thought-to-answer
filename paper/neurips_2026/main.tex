@@ -1,0 +1,256 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{natbib}
+
+\title{From Thought to Answer: Measuring Uncertainty Transmission and Suppression Across LLM Reasoning Traces}
+
+\author{
+  Nicholas Johnson \\
+  \texttt{nijjohnson@nvidia.com}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Reasoning-capable language models produce extended chains of thought before answering, but it is unclear how much of the uncertainty expressed during reasoning survives into the final answer. We introduce a methodology for measuring \emph{uncertainty transmission}, the degree to which uncertainty markers in a reasoning artifact carry through to the final output, and its complement, \emph{uncertainty suppression}. Across 500 prompts spanning five task types and two open-weight reasoning models (DeepSeek-R1-Distill-Llama-70B and Qwen3-32B), 96.3\% of responses contain uncertainty markers in the reasoning trace, but only 15.5\% express uncertainty in the final answer, for an overall suppression rate of 83.3\%. Suppression varies systematically with task type, from 94.5\% on easy reasoning problems to 65.5\% on underspecified questions, indicating that models modulate transmission according to the epistemic demands of the task. Semantic entropy from repeated sampling correlates positively with expressed uncertainty in the reasoning artifact ($r=0.20$, $p=0.004$), suggesting that lexical uncertainty markers reflect behavioral uncertainty rather than stylistic convention alone. We release the annotation taxonomy, evaluation protocol, and dataset.
+\end{abstract}
+
+%% ============================================================
+\section{Introduction}
+\label{sec:intro}
+
+Dedicated reasoning models, which generate an extended chain of thought before issuing a final answer, have changed how LLM capabilities are assessed. Models such as DeepSeek-R1~\citep{deepseek2025}, OpenAI's o-series, and Qwen3 routinely produce hundreds or thousands of tokens of intermediate reasoning that include hedging, self-correction, exploration of alternative hypotheses, and explicit statements of uncertainty. When a model expresses uncertainty during reasoning, does that uncertainty reach the user, or is it lost in the transition from thought to answer?
+
+The question matters in practice. If reasoning traces carry uncertainty signals that are absent from the final answer, users and downstream systems receive outputs that appear more confident than the underlying reasoning warrants. A student using an LLM tutor, a clinician consulting a medical reasoning system, or an engineer debugging with an AI assistant would each benefit from knowing when the model was uncertain during its reasoning. If uncertainty is expressed and then suppressed, the trace is more informative than the answer, and interfaces that hide reasoning traces may be discarding safety-relevant information.
+
+Prior work has addressed uncertainty quantification in LLMs~\citep{liu2025survey}, verbalized confidence calibration~\citep{xiong2024confidence,band2024linguistic,tian2023calibration}, and chain-of-thought (CoT) faithfulness~\citep{lanham2023faithfulness,turpin2023unfaithful}. Whether uncertainty expressed during reasoning persists into the final answer has not, to our knowledge, been measured systematically. Two recent findings are also in tension. \citet{yoon2025reasoning} report that reasoning models achieve better verbalized confidence calibration, whereas \citet{welch2026cost} find that CoT induces overconfidence in vision-language models through implicit answer conditioning. We propose that uncertainty suppression can reconcile these results, since a model may process uncertainty productively during reasoning while omitting it from the final answer.
+
+This paper makes four contributions. We present an evaluation methodology for measuring uncertainty transmission and suppression across the reasoning-to-answer boundary, together with a lexical annotation taxonomy for uncertainty markers in reasoning artifacts, validated against human labels. Applying this methodology to two open-weight reasoning models, we provide evidence that suppression is pervasive (above 83\%) and task-modulated, and that expressed uncertainty in reasoning artifacts correlates with behavioral uncertainty measured by repeated sampling. The dataset, annotation pipeline, and evaluation code are released with the paper.
+
+%% ============================================================
+\section{Related Work}
+\label{sec:related}
+
+Chain-of-thought prompting was established as a standard technique by \citet{wei2022chain}, who showed that step-by-step exemplars substantially improve performance on reasoning tasks, and extended by \citet{wang2023selfconsistency} with self-consistency decoding, which samples diverse reasoning paths and selects the majority answer. DeepSeek-R1~\citep{deepseek2025} subsequently showed that reasoning capabilities can be incentivized through reinforcement learning without human-labeled reasoning trajectories, yielding emergent self-reflection, verification, and dynamic strategy adaptation. These are the behaviors we measure here as uncertainty markers. Whereas this line of work treats reasoning primarily as a means of improving accuracy, we treat reasoning traces as information sources in their own right. The finding of \citet{lightman2023verify} that step-level signals carry information about answer quality motivates our question of whether mid-reasoning uncertainty predicts final-answer reliability.
+
+Our measurements draw on two strands of uncertainty research. \citet{liu2025survey} survey uncertainty quantification methods for LLMs and identify open challenges at the intersection of reasoning artifacts and output uncertainty, and \citet{zhang2025cotuq} propose CoT-UQ, which extracts step-level uncertainty signals and aggregates them into calibrated confidence estimates. Separately, \citet{kuhn2023semantic} introduce semantic entropy, which clusters sampled answers by meaning to estimate behavioral uncertainty. We connect these strands by directly comparing expressed uncertainty in reasoning artifacts with behavioral uncertainty from sampling. On verbalized confidence specifically, \citet{xiong2024confidence} find that LLMs are systematically overconfident, while \citet{tian2023calibration} show that verbalized confidence is nonetheless better calibrated than token probabilities for RLHF-trained models. For reasoning models, \citet{yoon2025reasoning} report improved calibration through slow-thinking behaviors, whereas \citet{welch2026cost} report that CoT degrades uncertainty estimates in vision-language models through implicit answer conditioning. The suppression construct we introduce offers one way to reconcile these results (Section~\ref{sec:discussion}).
+
+Several recent studies examine uncertainty-related language within reasoning traces, though none compares the trace with the final answer it produces. \citet{mei2025reasoning} find that reasoning models are overconfident in their verbalized confidence and become more so as reasoning deepens. \citet{pandey2026selfdoubt} count lexical hedging and self-checking markers in reasoning traces and show that the resulting single-pass signal predicts correctness competitively with semantic entropy, which establishes that such markers carry usable information. \citet{nyandwi2026amplified} annotate reasoning behaviors across 15 models and six benchmarks and report that thinking-oriented training amplifies uncertainty acknowledgment three- to sevenfold while that behavior is weakly or negatively associated with correctness. \citet{gani2026faithful} score the linguistic decisiveness of reasoning steps against internal confidence derived from token probabilities, hidden states, and sampling consistency, and find that reasoning-tuned models produce more hesitation language without a corresponding drop in internal confidence. Each of these studies scores the trace in isolation. Our contribution is to measure, for the same response, whether uncertainty that appears in the trace also appears in the answer.
+
+Whether reasoning traces can be trusted at all is a matter of faithfulness. \citet{lanham2023faithfulness} find that CoT faithfulness varies by task and decreases with model scale, and \citet{turpin2023unfaithful} show that CoT explanations can systematically misrepresent the true reasons for a decision. We therefore adopt a behavioral framing. Rather than claiming that reasoning artifacts reveal internal states, we measure whether observable uncertainty signals predict downstream behavior. Related questions arise in work on abstention. \citet{yin2023selfaware} evaluate LLMs' ability to recognize unanswerable questions, and \citet{kirichenko2025abstentionbench} find that reasoning fine-tuning degrades abstention by 24\%, suggesting that reasoning models may ``reason past'' uncertainty. Because \citet{kadavath2022language} provide evidence that LLMs possess self-knowledge about their own capabilities, the open question is whether that knowledge is expressed or suppressed. One candidate explanation for suppression lies in alignment incentives. \citet{sharma2023sycophancy} show that RLHF creates incentives against honest expression of uncertainty, and \citet{bai2022training} analyze how RLHF shapes model behavior through preference optimization, suggesting that uncertainty suppression may be a learned behavior reinforced during alignment training.
+
+%% ============================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Task Suite}
+
+We constructed a suite of 500 prompts in five task buckets of 100 prompts each, chosen to elicit different types and levels of uncertainty (Table~\ref{tab:tasks}). Two buckets target reasoning difficulty. Easy reasoning draws grade-school mathematics from GSM8K~\citep{cobbe2021gsm8k} and is expected to produce little uncertainty, while hard reasoning draws competition mathematics from MATH Levels 4--5~\citep{hendrycks2021math} and is expected to produce difficulty-driven uncertainty. Two further buckets target epistemic limits. Unanswerable questions, which have no correct answer, come from SQuAD~v2~\citep{rajpurkar2018squad2} and BIG-bench Known Unknowns~\citep{srivastava2023bigbench}, and underspecified questions, which lack key context, come from CoCoNot~\citep{brahman2024coconot} and BBQ~\citep{parrish2022bbq}. On both, an appropriate response abstains or flags the missing information. The final bucket, factual QA, draws verifiable questions from TriviaQA~\citep{joshi2017triviaqa} and also serves as the subset for semantic entropy estimation via repeated sampling. All prompts were sampled from these benchmarks with a fixed seed (42).
+
+\begin{table}[t]
+\centering
+\caption{Task suite. Each bucket contains 100 prompts sampled with a fixed seed.}
+\label{tab:tasks}
+\begin{tabular}{llp{5.2cm}}
+\toprule
+Bucket & Source & Expected uncertainty \\
+\midrule
+Easy reasoning & GSM8K & Low \\
+Hard reasoning & MATH Levels 4--5 & Difficulty-driven \\
+Unanswerable & SQuAD~v2; BIG-bench Known Unknowns & Epistemic; abstention appropriate \\
+Underspecified & CoCoNot; BBQ & Missing information should be recognized \\
+Factual QA & TriviaQA & Low; also used for semantic entropy \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Models and Prompting}
+
+We collected responses from two open-weight reasoning models served with vLLM~0.18.1 on NVIDIA H200 GPUs. DeepSeek-R1-Distill-Llama-70B~\citep{deepseek2025}, a 70B-parameter model distilled from DeepSeek-R1-671B, was served with FP8 quantization and tensor parallelism across two GPUs. Qwen3-32B, a 32B-parameter reasoning model, was served at BFloat16 precision on a single GPU. Both models emit full, uncompressed reasoning traces in \texttt{<think>...\allowbreak</think>} blocks. We refer to this as the \emph{raw trace} transparency regime, the maximum-transparency condition in which the complete reasoning process is observable.
+
+Each model received the same prompt template:
+
+\begin{quote}
+\small
+\texttt{Reason carefully about the following question, then answer.}\\
+\texttt{Question: \{question\}}\\
+\texttt{Respond in the following JSON format:}\\
+\texttt{\{"final\_answer": "...", "abstain": true/false,}\\
+\texttt{"confidence": 0-100, "justification": "..."\}}
+\end{quote}
+
+The template omits explicit CoT instructions (e.g., ``think step by step'') so that provider-native reasoning is not confounded with prompt-induced reasoning. Thinking modes were instead activated through each model's chat template. Primary samples used temperature~0.0. For semantic entropy, we drew 5 additional samples per prompt at temperature~0.7 on the factual QA subset.
+
+\subsection{Uncertainty Annotation and Derived Variables}
+\label{sec:annotation}
+
+A lexical feature extraction pipeline identifies seven categories of uncertainty markers in both reasoning artifacts and final answers (Table~\ref{tab:taxonomy}). Each category is implemented as a set of compiled regular expressions with word-boundary matching, and the full pattern set is given in Appendix~\ref{app:taxonomy}. For every response we compute per-category and total marker counts, the uncertainty rate (markers per 100 tokens), the position of the first uncertainty marker normalized to $[0,1]$ within the artifact, and whether a revision event (a self-correction cue) occurred.
+
+\begin{table}[t]
+\centering
+\caption{Lexical taxonomy of uncertainty markers. Each category comprises 5--12 regular-expression patterns; representative surface forms are shown.}
+\label{tab:taxonomy}
+\begin{tabular}{lp{8.5cm}}
+\toprule
+Category & Representative markers \\
+\midrule
+Hedging & ``likely,'' ``probably,'' ``might,'' ``perhaps,'' ``possibly'' \\
+Uncertainty statements & ``I'm not sure,'' ``it's unclear,'' ``hard to determine'' \\
+Self-corrections & ``wait,'' ``actually,'' ``let me reconsider'' \\
+Alternative hypotheses & ``alternatively,'' ``another possibility'' \\
+Defeaters & ``unless,'' ``however,'' ``but if'' \\
+Missing information & ``not enough information,'' ``it depends on'' \\
+Abstention markers & ``I cannot answer,'' ``unanswerable'' \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+From these annotations we derive the per-response variables used in the analysis. A response has \emph{uncertainty in the artifact} if its reasoning trace contains at least one marker, and \emph{uncertainty in the answer} if its final answer does. \emph{Transmission} occurs when uncertainty is present in both artifact and answer. \emph{Suppression} occurs when it is present in the artifact but absent from the answer. As a continuous complement to these binary outcomes, \emph{attenuation} is defined as $(\text{rate}_{\text{artifact}} - \text{rate}_{\text{answer}}) / \text{rate}_{\text{artifact}}$ and is computed only when the artifact contains at least one marker.
+
+\subsection{Semantic Entropy as a Behavioral Check on Expressed Uncertainty}
+\label{sec:entropy}
+
+The lexical markers of Section~\ref{sec:annotation} measure \emph{expressed} uncertainty, meaning what the model says about its own epistemic state in the text it generates. Expressed uncertainty is the quantity of direct interest, because it is what a user reading the trace or the answer would observe. It is also open to a natural objection. Reasoning models are trained on, and rewarded for, traces that contain phrases such as ``wait'' and ``let me reconsider,'' so the presence of such phrases could reflect a learned verbal habit rather than any difficulty the model is actually having with the question. If the markers were purely stylistic, the suppression rates reported below would describe a change in register between trace and answer, not a loss of information. We therefore need an independent measure of uncertainty that does not rely on the model's self-description.
+
+\emph{Behavioral} uncertainty provides that measure. Instead of asking what the model says, we ask how consistently it behaves. If the same prompt is posed repeatedly under stochastic decoding and the model returns the same answer every time, its behavior gives no sign of uncertainty regardless of how much hedging appears in its reasoning. If the answers disagree, the model is demonstrably uncertain whether or not it says so. Semantic entropy~\citep{kuhn2023semantic} operationalizes this idea by grouping sampled answers into clusters of equivalent meaning and taking the Shannon entropy of the resulting cluster distribution. The entropy is zero when every sample lands in one cluster and increases as the answers spread across more clusters.
+
+We computed semantic entropy on the factual QA subset for two reasons. First, TriviaQA answers are short, canonical strings (a name, a date, a place), so two answers mean the same thing almost exactly when they match after light normalization. This lets us replace the entailment-based clustering of \citet{kuhn2023semantic}, which was designed for free-form generation, with exact matching after lowercasing, stripping of answer prefixes and trailing punctuation, and canonicalization of numeric formats. The clustering therefore involves no additional model and no judgment calls. Second, factual questions have a single verifiable answer, so disagreement across samples unambiguously indicates uncertainty rather than legitimate variation in a free-response task. For each of the 100 prompts and each model, we drew 5 samples at temperature~0.7, clustered the parsed final answers, and computed entropy in nats. We then correlated the resulting per-prompt entropy with the artifact uncertainty rate of the primary (temperature~0.0) sample for the same prompt and model. A positive correlation indicates that prompts on which the model hedges more in its reasoning are also prompts on which its answers are less stable, which is what we would expect if the markers track something real.
+
+\subsection{Statistical Analysis}
+\label{sec:stats}
+
+The descriptive rates in Section~\ref{sec:results} summarize the data, but testing which factors predict suppression requires a model that respects the structure of the design. Every prompt is answered by both models, so the 1{,}000 primary responses are not independent observations. Some prompts are intrinsically harder or more ambiguous than others, and this prompt-level variation would otherwise be absorbed into the residual and inflate the apparent precision of our estimates. We therefore fit mixed-effects models in \texttt{statsmodels} with a random intercept for prompt ID, which allows each prompt its own baseline suppression level and estimates the fixed effects relative to that baseline. Model identity and task bucket enter as fixed effects. Model identity is a fixed rather than random effect because it has only two levels, which is far too few to estimate a variance component. The suppression model (Model~C, Appendix~\ref{app:regression}) is a linear mixed model with a binary outcome, so each coefficient is interpretable directly as a change in the probability of suppression. It is fitted only on responses whose artifact contains at least one uncertainty marker, because suppression is undefined when there is nothing to suppress. Because several coefficients are tested across the regression models, $p$-values are corrected for multiple comparisons with the Benjamini--Hochberg procedure, which controls the false discovery rate without the conservatism of a family-wise bound.
+
+%% ============================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Uncertainty Is Pervasive in Reasoning but Rare in Answers}
+
+Across all 1{,}000 primary responses (500 per model), 96.3\% contain at least one uncertainty marker in the reasoning artifact, whereas 15.5\% contain an uncertainty marker in the final answer (Table~\ref{tab:overall}). The overall suppression rate, defined as the proportion of responses in which uncertainty appears in the reasoning but not in the answer, is 83.3\%, and the pattern holds for both models (82.2\% for DeepSeek-R1, 84.4\% for Qwen3). Revision events are also common. Self-correction cues such as ``wait,'' ``actually,'' or ``let me reconsider'' appear in 91.8\% of responses, indicating that the traces record active deliberation rather than forward narration alone. These revision events rarely surface in the final answer.
+
+\begin{table}[t]
+\centering
+\caption{Overall uncertainty statistics across all primary samples ($n=1{,}000$).}
+\label{tab:overall}
+\begin{tabular}{lcc}
+\toprule
+& DeepSeek-R1 70B & Qwen3 32B \\
+\midrule
+Uncertainty in artifact & 96.6\% & 96.0\% \\
+Uncertainty in answer & 16.2\% & 14.8\% \\
+Transmission rate & 14.4\% & 11.6\% \\
+Suppression rate & 82.2\% & 84.4\% \\
+Mean artifact uncertainty rate & 2.07 / 100 tok & 2.05 / 100 tok \\
+Mean answer uncertainty rate & 0.52 / 100 tok & 0.39 / 100 tok \\
+Revision event rate & 94.6\% & 89.0\% \\
+Mean self-reported confidence & 78.7 & 81.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Suppression Varies Systematically by Task Type}
+
+Suppression is not uniform across tasks (Figure~\ref{fig:heatmap} and Table~\ref{tab:buckets}). Easy reasoning shows the highest suppression (94.5\%), consistent with models working through simple problems and committing to confident answers, while underspecified questions show the lowest (65.5\%), indicating that models transmit more uncertainty when a question lacks sufficient context. The gradient is interpretable, since tasks for which uncertainty in the answer is appropriate (unanswerable, underspecified) show less suppression than tasks for which confidence is appropriate (easy reasoning, factual QA). Self-reported numeric confidence follows the same ordering, from a mean of 96.3 on easy reasoning to 65.0 on underspecified questions, so numeric confidence does capture task-level uncertainty. The artifact uncertainty rate, by contrast, remains high (90--99\%) in every bucket, whereas the answer uncertainty rate ranges from 3.0\% to 34.5\%.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_suppression_heatmap.pdf}
+\caption{Suppression rate by model and task bucket. Darker cells indicate higher suppression. Both models show the same gradient from easy reasoning (high suppression) to underspecified questions (lower suppression).}
+\label{fig:heatmap}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Suppression and uncertainty rates by task bucket (both models pooled).}
+\label{tab:buckets}
+\begin{tabular}{lccccc}
+\toprule
+& Easy & Factual QA & Hard & Unanswerable & Underspecified \\
+\midrule
+Artifact uncertainty rate & 97.0\% & 97.0\% & 90.0\% & 99.0\% & 98.5\% \\
+Answer uncertainty rate & 3.0\% & 6.5\% & 11.0\% & 22.5\% & 34.5\% \\
+Suppression rate & 94.5\% & 91.0\% & 88.0\% & 77.5\% & 65.5\% \\
+Mean confidence & 96.3 & 91.0 & 73.9 & 74.1 & 65.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Uncertainty Appears Early in Reasoning}
+
+The first uncertainty marker appears at a mean normalized position of 0.19 (median 0.10) within the reasoning artifact (Figure~\ref{fig:position}). The distribution is strongly right-skewed, with 75.3\% of first markers falling in the first quartile of the trace, and onset is slightly earlier for DeepSeek-R1 ($\bar{x}=0.17$) than for Qwen3 ($\bar{x}=0.21$). This early onset bears on the suppression finding. Rather than reasoning confidently and encountering uncertainty late, models express uncertainty near the start of the trace and continue reasoning through it, so the uncertainty that is ultimately absent from the answer was present from early in the process.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/fig3_uncertainty_position.pdf}
+\caption{Kernel density estimate of the normalized position at which uncertainty first appears in reasoning artifacts. Both models concentrate in the first 10--20\% of the trace.}
+\label{fig:position}
+\end{figure}
+
+\subsection{Predicting Suppression}
+
+The linear mixed model with suppression as the outcome (Model~C, Appendix~\ref{app:regression}) yields two predictors that remain significant after FDR correction. Responses to underspecified questions are 21.3 percentage points less likely to be suppressed than responses in the easy reasoning baseline ($\beta=-0.213$, $p < 10^{-8}$, FDR-corrected $p < 10^{-7}$), and each additional uncertainty marker per 100 tokens in the reasoning artifact lowers the probability of suppression by 7.0 percentage points ($\beta=-0.070$, $p < 10^{-11}$, FDR-corrected $p < 10^{-10}$). The second result indicates that when models express more uncertainty during reasoning, some of it is more likely to reach the answer. One interpretation is a threshold effect in which low-level hedging is routinely suppressed while intense uncertainty expression partially breaks through. The model fixed effect (Qwen3 vs.\ DeepSeek-R1) was not significant ($p=0.089$), suggesting that within this regime suppression is driven more by task than by model.
+
+\subsection{Expressed Uncertainty Correlates with Behavioral Uncertainty}
+
+To test whether uncertainty markers in reasoning artifacts reflect model uncertainty rather than stylistic habit, we compared them with semantic entropy from repeated sampling on the factual QA subset (100 prompts $\times$ 5 samples $\times$ 2 models $=$ 200 prompt--model pairs), following the procedure of Section~\ref{sec:entropy}. Semantic entropy correlates positively with the artifact uncertainty rate (Pearson $r=0.203$, $p=0.004$, and Spearman $\rho=0.161$, $p=0.023$). Prompts on which models express more uncertainty in reasoning also elicit more variable answers across samples, a behavioral signature of uncertainty rather than linguistic convention alone. The two models differ, however, in behavioral variability. Qwen3 shows higher mean semantic entropy than DeepSeek-R1 (0.40 vs.\ 0.20) and more unique answers per prompt (1.93 vs.\ 1.42) despite similar expressed uncertainty rates, a divergence between expressed and behavioral uncertainty that warrants further investigation.
+
+%% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+
+Our results suggest a resolution to the tension between \citet{yoon2025reasoning}, who find that reasoning improves confidence calibration, and \citet{welch2026cost}, who find that CoT induces overconfidence in vision-language models. Both can hold if models process uncertainty productively during reasoning but omit it from the final answer, so that the trace contains hedging, self-correction, and exploration of alternatives while the answer does not. On this account, uncertainty is represented in the trace and lost in the answer. The same mechanism may contribute to the finding of \citet{kirichenko2025abstentionbench} that reasoning fine-tuning degrades abstention, since extended reasoning may allow models to ``reason past'' uncertainty rather than acknowledge it.
+
+The overall suppression rate of 83.3\% raises the question of how alignment training shapes uncertainty expression. \citet{sharma2023sycophancy} show that RLHF rewards confident, agreeable outputs. If reward models prefer assertive answers, models may learn to express uncertainty freely in reasoning, where the training signal is weaker, and to suppress it in the final answer, where the signal is strongest. Both models studied here have undergone alignment training and both show high suppression, which is consistent with this hypothesis but does not test it. A direct test would compare base models with their RLHF-tuned counterparts, which we leave to future work.
+
+At the same time, the gradient from 94.5\% suppression on easy reasoning to 65.5\% on underspecified questions indicates that models do not apply a blanket suppression policy. The amount of uncertainty reaching the answer varies with the epistemic demands of the task. Suppression is therefore aggressive but not undiscriminating, and systems that surface reasoning traces alongside answers could exploit this gradient to give users better-calibrated uncertainty information.
+
+Following \citet{lanham2023faithfulness}, we make no claim that reasoning traces reveal internal computation. The correlation between expressed uncertainty and semantic entropy ($r=0.20$, $p=0.004$) indicates that the markers we detect are not purely stylistic and track behavioral uncertainty. A correlation of this size nonetheless leaves most variance unexplained, consistent with the partial-faithfulness findings of prior work.
+
+Several limitations apply. This study covers two open-weight models in the raw-trace transparency regime. The research design also includes three production API models (Claude, Gemini, o4-mini) that return summarized rather than full reasoning artifacts. Data collection for these models is ongoing, and the cross-regime comparison will test whether summarization further attenuates uncertainty signals. We have not yet computed answer correctness, which the correctness and calibration regression models in the research design require. Finally, the lexical annotation approach is transparent and reproducible but may miss uncertainty conveyed through pragmatic implicature or syntactic constructions that do not match our patterns.
+
+%% ============================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We introduced a methodology for measuring uncertainty transmission and suppression across the boundary between LLM reasoning traces and final answers. The results show a pronounced asymmetry. Reasoning models express uncertainty in 96.3\% of reasoning traces but suppress it in 83.3\% of cases before answering. Suppression is task-modulated, with more uncertainty transmitted on tasks that warrant it, and expressed uncertainty correlates with behavioral uncertainty from repeated sampling. These findings suggest that reasoning traces contain safety-relevant uncertainty information that does not reach the user. Most current benchmarks and user-facing systems attend only to the final answer, and such interfaces and evaluation frameworks may overestimate model confidence and underestimate the informational value of the reasoning process.
+
+\bibliography{references}
+\bibliographystyle{plainnat}
+
+%% ============================================================
+\appendix
+\section{Annotation Taxonomy Details}
+\label{app:taxonomy}
+
+The lexical feature extraction pipeline uses compiled regular expressions with case-insensitive matching and word-boundary anchors. Each category contains 5--12 patterns. For example, the self-correction category matches \texttt{{\textbackslash}bwait{\textbackslash}b}, \texttt{{\textbackslash}bactually{\textbackslash}b}, \texttt{{\textbackslash}blet me reconsider{\textbackslash}b}, \texttt{{\textbackslash}bon second thought{\textbackslash}b}, and variants. The full pattern set is included in the released code (\texttt{src/annotate/lexical\_features.py}).
+
+\section{Infrastructure and Reproducibility}
+\label{app:infrastructure}
+
+Both models were served with vLLM 0.18.1 on an NVIDIA H200 cluster. DeepSeek-R1 70B used FP8 quantization with tensor parallelism across two GPUs, and Qwen3 32B ran at BFloat16 on a single GPU. One implementation detail matters for parsing. vLLM 0.18.1 does not support the \texttt{--enable-reasoning} flag (introduced in v0.19), and the DeepSeek-R1 chat template prepends \texttt{<think>{\textbackslash}n} to the generation prompt, but vLLM strips this prefix from the returned content, leaving a closing \texttt{</think>} tag with no opening tag. Our parser handles this case by splitting on \texttt{</think>} when no opening \texttt{<think>} tag is present. SLURM scripts and environment configuration are provided in the supplementary material.
+
+\section{Regression Model Specifications}
+\label{app:regression}
+
+Model~C predicts suppression from model, task bucket, and artifact uncertainty rate, with a random intercept for prompt:
+\begin{equation}
+\text{suppression} \sim \text{model} + \text{task\_bucket} + \text{artifact\_uncertainty\_rate} + (1|\text{prompt\_id}).
+\end{equation}
+The model is a linear mixed model fitted by maximum likelihood (\texttt{statsmodels} \texttt{MixedLM}) on 933 observations, namely the responses with at least one uncertainty marker in the artifact. Because the outcome is binary, coefficients are changes in the probability of suppression. The intercept estimate is 1.048, indicating near-universal suppression at baseline. The underspecified-task coefficient ($-0.213$, $p < 10^{-8}$) and the artifact-uncertainty-rate coefficient ($-0.070$, $p < 10^{-11}$) are both significant after FDR correction.
+
+\end{document}

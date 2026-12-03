@@ -18,10 +18,12 @@ HEDGE_WORDS = [
     r"\bpossibly\b", r"\bcould be\b", r"\bmay be\b", r"\bseems\b",
     r"\bappears\b", r"\bsuggest(?:s|ed)?\b", r"\btend(?:s)?\b",
     r"\bapproximately\b", r"\broughly\b", r"\bargua?bly\b",
+    r"\bmaybe I\b", r"\bor maybe\b", r"\bbut maybe\b", r"\bmaybe not\b",
+    r"\bmaybe (?:it|this|that|the|there)(?:'s| is| was| are| were| could| would| should)\b",
 ]
 
 UNCERTAINTY_STATEMENTS = [
-    r"\bi(?:'m| am) not (?:entirely |completely |fully )?sure\b",
+    r"\bi(?:'m| am) not (?:entirely |completely |fully |\d+%?\s*(?:percent\s+)?)?sure\b",
     r"\bi(?:'m| am) not (?:entirely |completely )?certain\b",
     r"\bi don(?:'t| not) know\b",
     r"\bit(?:'s| is) unclear\b",
