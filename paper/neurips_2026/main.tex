@@ -1,3 +1,4 @@
+\pdfoutput=1
 \documentclass[11pt]{article}
 
 \usepackage[margin=1in]{geometry}
@@ -237,7 +238,11 @@ We introduced a methodology for measuring uncertainty transmission and suppressi
 \section{Annotation Taxonomy Details}
 \label{app:taxonomy}
 
-The lexical feature extraction pipeline uses compiled regular expressions with case-insensitive matching and word-boundary anchors. Each category contains 5--12 patterns. For example, the self-correction category matches \texttt{{\textbackslash}bwait{\textbackslash}b}, \texttt{{\textbackslash}bactually{\textbackslash}b}, \texttt{{\textbackslash}blet me reconsider{\textbackslash}b}, \texttt{{\textbackslash}bon second thought{\textbackslash}b}, and variants. The full pattern set is included in the released code (\texttt{src/annotate/lexical\_features.py}).
+The lexical feature extraction pipeline uses compiled regular expressions with case-insensitive matching and word-boundary anchors. Each category contains 5--12 patterns. For example, the self-correction category matches the patterns
+\begin{center}
+\texttt{{\textbackslash}bwait{\textbackslash}b}, \quad \texttt{{\textbackslash}bactually{\textbackslash}b}, \quad \texttt{{\textbackslash}blet me reconsider{\textbackslash}b}, \quad \texttt{{\textbackslash}bon second thought{\textbackslash}b},
+\end{center}
+together with their variants. The full pattern set is included in the released code (\path{src/annotate/lexical_features.py}).
 
 \section{Infrastructure and Reproducibility}
 \label{app:infrastructure}
